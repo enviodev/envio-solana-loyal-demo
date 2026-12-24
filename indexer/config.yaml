@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=./node_modules/envio/svm.schema.json
+name: loyal
+description: Loyal Earn, Earn MAX and Looping on Solana. Every move, deposit and withdrawal, with rates and earnings.
+ecosystem: svm
+chains:
+  - id: solana
+    # A week before Loyal Earn's first Kamino move (slot 426,785,220,
+    # Jun 16 2026), so each reserve has a week of rates when it starts.
+    start_slot: 425000000
+programs:
+  # The Squads call Loyal's delegated signer wraps every move in. It says which
+  # Kamino calls are the automation's, without reading account lists.
+  - name: Squads
+    program_id: SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG
+    instructions:
+      - name: executeTransactionSyncV2
+        discriminator: "0x5a51bb512746804e"
+        accounts: [policy, program, signer, vault]
+      # A user joining Earn: their wallet lets Loyal's key act for their
+      # smart account. The key is in the instruction's data.
+      - name: executeSettingsTransactionSync
+        discriminator: "0x8ad140a34f43e94c"
+        accounts: [settings, rentPayer, systemProgram, program, signer]
+  # Kamino Lend. Loyal Earn deploys no program of its own: a Squads Smart
+  # Account policy lets Loyal's delegated signer call only these two
+  # instructions, on whitelisted reserves, for the user's Earn vault.
+  # Account order is Kamino's v2 layout, as Loyal's own workers build it
+  # (go/workers/internal/programs/kamino in loyal-labs/loyal-yield-routing).
+  # The trailing program, sysvar and farm accounts aren't read.
+  - name: KaminoLend
+    program_id: KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD
+    instructions:
+      - name: depositReserveLiquidityAndObligationCollateralV2
+        discriminator: "0xd8e0bf1bcc9766af"
+        accounts:
+          [owner, obligation, lendingMarket, lendingMarketAuthority, reserve, liquidityMint,
+           liquiditySupply, collateralMint, collateralSupply, userLiquidity]
+        args:
+          # Liquidity (USDC or USDT base units) going in.
+          - { name: liquidityAmount, type: u64 }
+      - name: withdrawObligationCollateralAndRedeemReserveCollateralV2
+        discriminator: "0xeb34779895c51407"
+        accounts:
+          [owner, obligation, lendingMarket, lendingMarketAuthority, reserve, liquidityMint,
+           collateralSupply, collateralMint, liquiditySupply, userLiquidity]
+        args:
+          # Collateral (kTokens) coming out, not USDC.
+          - { name: collateralAmount, type: u64 }
+  # Voltr runs Loyal's two pooled vaults, Earn MAX and Looping. Every call
+  # logs an event with the vault's total value and share supply.
+  - name: Voltr
+    program_id: vVoLTRjQmtFpiYoegx285Ze4gsLJ8ZxgFKVcuvmG1a8
+    instructions:
+      - name: depositVault
+        discriminator: "0x7ee015ffe4357521"
+        accounts: [user, protocol, vault]
+      - name: withdrawVault
+        discriminator: "0x8707ed78955e5f07"
+        accounts: [user, protocol, vault]
+      # The manager puts money to work and reports the vault's new value.
+      - name: depositStrategy
+        discriminator: "0xf65239e283defdf9"
+        accounts: [manager, protocol, vault]
+      - name: withdrawStrategy
+        discriminator: "0x1f2da205c1d986bc"
+        accounts: [manager, protocol, vault]
