@@ -6,34 +6,26 @@ import { ed25519 } from "@noble/curves/ed25519.js";
  * loyal-labs/loyal-yield-routing (go/workers/internal/backyard/build.go). */
 export const LOYAL_DELEGATE = "62JLkPeE4oG65LRB3W3m52RVicmYq3xFHdv7TecCsPj5";
 
-export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-
-/** The Kamino markets Loyal's workers know (go/workers/internal/fleet/types.go). */
-export const MARKETS: Record<string, string> = {
-  "7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF": "Main",
-  CqAoLuqWtavaVE8deBjMKe8ZfSt9ghR6Vb8nfsyabyHA: "Figure",
-  "6WEGfej9B9wjxRs6t4BYpb9iCXd8CpTpJ8fVSNzHCC5y": "Maple",
-  "47tfyEG9SsdEnUm9cw5kY9BXngQGqu3LBoop9j5uTAv8": "OnRe",
-  Btu8835QDYgdTnMJJBSidbfQhrZzryZbMhCpty6h6Xdk: "Auto",
-  BJnbcRHqvppTyGesLzWASGKnmnF1wq9jZu6ExrjT7wvF: "Ethena",
+/** The Kamino reserves behind Loyal Earn: every USDC reserve in the markets
+ * Loyal's workers know (go/workers/internal/fleet/types.go), and Main's USDT,
+ * the one other stablecoin Loyal users hold in any amount. Both have six
+ * decimals and count as dollars.
+ *
+ * Filtering on the reserve alone is the cheapest server-side filter: its
+ * account slot is indexed, the mint's isn't. A reserve Kamino adds to a market
+ * later has to be added here. */
+export const RESERVES: Record<string, { market: string; stablecoin: string }> = {
+  D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59: { market: "Main", stablecoin: "USDC" },
+  AWnKJ9dsiHcoDCThxE5E93ikDTAXkApoNwrKM2tp9KFJ: { market: "Main", stablecoin: "USDC" },
+  H3t6qZ1JkguCNTi9uzVKqQ7dvt2cum4XiXWom6Gn5e5S: { market: "Main", stablecoin: "USDT" },
+  AYL4LMc4ZCVyq3Z7XPJGWDM4H9PiWjqXAAuuHBEGVR2Z: { market: "OnRe", stablecoin: "USDC" },
+  "6kmkjcVrp7RfyRBrfCoKbe6Wss3urVaaB1Lez5kSNHd1": { market: "OnRe", stablecoin: "USDC" },
+  "8Lvi1DFPoAGPQ25qpRKzzRaSAnWdeVZqt9XmEapm8uLt": { market: "OnRe", stablecoin: "USDC" },
+  "2MeXgm7kJnZbBsqStvyto8am8hsTAvfKMtZVSYrH7Kui": { market: "OnRe", stablecoin: "USDC" },
+  "9GJ9GBRwCp4pHmWrQ43L5xpc9Vykg7jnfwcFGN8FoHYu": { market: "Figure", stablecoin: "USDC" },
+  Atj6UREVWa7WxbF2EMKNyfmYUY1U1txughe2gjhcPDCo: { market: "Maple", stablecoin: "USDC" },
+  "5rvXFUUZp1JsJ3bhJUYwWC2bEzo6WEnmAXZ9vnku9dDR": { market: "Auto", stablecoin: "USDC" },
 };
-/** Every USDC reserve in those markets. Filtering on the reserve alone is the
- * cheapest server-side filter: its account slot is indexed, the mint's isn't.
- * A reserve Kamino adds to a market later has to be added here. */
-export const USDC_RESERVES = [
-  "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59", // Main
-  "AWnKJ9dsiHcoDCThxE5E93ikDTAXkApoNwrKM2tp9KFJ", // Main
-  "AYL4LMc4ZCVyq3Z7XPJGWDM4H9PiWjqXAAuuHBEGVR2Z", // OnRe
-  "6kmkjcVrp7RfyRBrfCoKbe6Wss3urVaaB1Lez5kSNHd1", // OnRe
-  "8Lvi1DFPoAGPQ25qpRKzzRaSAnWdeVZqt9XmEapm8uLt", // OnRe
-  "2MeXgm7kJnZbBsqStvyto8am8hsTAvfKMtZVSYrH7Kui", // OnRe
-  "9GJ9GBRwCp4pHmWrQ43L5xpc9Vykg7jnfwcFGN8FoHYu", // Figure
-  "Atj6UREVWa7WxbF2EMKNyfmYUY1U1txughe2gjhcPDCo", // Maple
-  "5rvXFUUZp1JsJ3bhJUYwWC2bEzo6WEnmAXZ9vnku9dDR", // Auto
-];
-/** Main's USDT reserve: the one other stablecoin Loyal users hold in any
- * amount. Its amounts have six decimals too, and count as dollars. */
-export const USDT_RESERVE = "H3t6qZ1JkguCNTi9uzVKqQ7dvt2cum4XiXWom6Gn5e5S";
 
 /** Loyal's pooled vaults on Voltr (go/workers/internal/backyard/vault.go). */
 export const POOLS: Record<string, string> = {
@@ -56,8 +48,7 @@ export const RATE_SAMPLES = 21;
 /** A withdrawal whose own numbers are further than this from the rate had its
  * token account moved by something else, so it is priced at the rate instead. */
 export const MAX_RATE_DRIFT = 0.0025;
-/** Principal under one USDC is dust left by rounding, not a position. */
-export const POSITION_DUST = 1_000_000n;
+export const ONE_DOLLAR = 1_000_000n;
 export const ONE_CENT = 10_000n;
 
 /** Interest a withdrawal brought out: what it paid above the principal.
@@ -66,7 +57,7 @@ export const ONE_CENT = 10_000n;
  * in. Growth faster than 30% a year is that, not interest, and counts as none. */
 export const withdrawnInterest = (principal: bigint, liquidity: bigint, seconds: number): bigint => {
   const gain = liquidity - principal;
-  const most = BigInt(Math.round((Number(principal) * 0.3 * (seconds + 3600)) / 31_536_000)) + 10_000n;
+  const most = BigInt(Math.round((Number(principal) * 0.3 * (seconds + 3600)) / 31_536_000)) + ONE_CENT;
   return principal > 0n && gain > 0n && gain <= most ? gain : 0n;
 };
 

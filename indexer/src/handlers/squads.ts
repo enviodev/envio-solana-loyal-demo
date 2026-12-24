@@ -24,17 +24,14 @@ indexer.onInstruction(
   {
     program: "Squads",
     instruction: "executeSettingsTransactionSync",
-    fields: { instruction: ["accounts", "data"], block: ["time"] },
+    fields: { instruction: ["accounts", "data"] },
   },
   async ({ instruction, context }) => {
     if (!Buffer.from(instruction.data).includes(LOYAL_KEY)) return;
     const { settings, signer } = instruction.accounts;
-    const id = earnVaultOf(settings.address);
-    const owner = await context.VaultOwner.get(id);
     context.VaultOwner.set({
-      id,
+      id: earnVaultOf(settings.address),
       walletHash: createHash("sha256").update(signer.address).digest("hex"),
-      joinedAt: owner?.joinedAt ?? instruction.block.time,
     });
   },
 );

@@ -1,18 +1,16 @@
-"""
-Who moved the funds. Loyal's automation signs with its delegated policy
-signer; anything else touching a known Earn vault is the user's own call.
-"""
-enum Initiator {
-  Automation
-  User
-}
-
+"Amounts are base units of USDC or USDT, which both have six decimals."
 enum ActionKind {
   Deposit
   Withdraw
 }
 
-"Loyal Earn totals, one row keyed `loyal`, for the dashboard's headline figures."
+"Whose key signed a deposit or withdrawal: Loyal's automation, or the user."
+enum Initiator {
+  Automation
+  User
+}
+
+"Loyal Earn totals, one row keyed `loyal`."
 type Protocol {
   id: ID!
   "Earn vaults that have put money to work."
@@ -21,87 +19,53 @@ type Protocol {
   activeVaults: Int!
   "Earn vaults that have earned a cent or more in withdrawn interest."
   earningVaults: Int!
-  "Interest Earn vaults have withdrawn, in base units. What open positions earned since is on top."
+  "Interest Earn vaults have withdrawn. What open positions earned since is on top."
   earned: BigInt!
-  "Withdraw-then-deposit moves between reserves in one transaction."
+  "Moves between reserves, each a withdrawal and a deposit in one transaction."
   rebalances: Int!
-  "USDC base units (6 decimals) moved by rebalances, counted each time they move: Loyal's Optimization Volume."
-  optimizationVolume: BigInt!
-  deposits: Int!
-  depositVolume: BigInt!
-  withdrawals: Int!
-  """
-  Principal the withdrawals took out, in USDC base units. A withdrawal counts
-  only up to the vault's principal in that reserve: Loyal's looping vaults
-  withdraw collateral their deposits put in through instructions this indexer
-  doesn't read, and interest isn't principal.
-  """
-  withdrawalVolume: BigInt!
-  "Deposits minus withdrawals over every Earn vault: principal in Kamino, before interest."
-  netPrincipal: BigInt!
-  firstActivityAt: Int!
-  lastActivityAt: Int!
-  lastSlot: Int!
+  "Money moved by rebalances, counted each time it moves: Loyal's Optimization Volume."
+  rebalanceVolume: BigInt!
 }
 
-type Market {
-  id: ID!
-  name: String!
-  reserves: [Reserve!]! @derivedFrom(field: "market")
-}
-
-"A Kamino USDC or USDT reserve in one of the markets Loyal routes between."
+"A Kamino reserve in one of the markets Loyal routes between."
 type Reserve {
   id: ID!
-  market: Market!
-  name: String!
-  "Liquidity (USDC base units) per collateral unit, the median of recent samples; grows as interest accrues."
+  market: String!
+  stablecoin: String!
+  "Money per collateral unit, the median of recent samples. It grows as interest accrues."
   exchangeRate: Float!
-  exchangeRateAt: Int!
-  "The last samples behind exchangeRate, oldest first. The rate is their median."
+  "The samples behind exchangeRate, oldest first."
   recentRates: [Float!]!
-  "Principal Loyal's vaults hold here: their deposits minus withdrawals."
+  "What Loyal's vaults put in here and haven't taken out."
   loyalPrincipal: BigInt!
   "Collateral units Loyal's vaults hold here. Times exchangeRate, it is what their money is worth now."
   loyalCollateral: BigInt!
-  "Earn vaults with principal here now."
-  loyalVaults: Int!
-  days: [ReserveDay!]! @derivedFrom(field: "reserve")
 }
 
-"A reserve's day, from every Kamino user: the rate at its close and the flows in and out."
+"A reserve at the close of a UTC day."
 type ReserveDay {
   id: ID!
   reserve: Reserve!
   "UTC day start, unix seconds."
-  date: Int! @index
-  openRate: Float!
-  openAt: Int!
-  closeRate: Float!
-  closeAt: Int!
-  deposits: Int!
-  depositVolume: BigInt!
-  withdrawals: Int!
-  withdrawalVolume: BigInt!
-  "Loyal principal moved in and out, on the same terms as Protocol.withdrawalVolume."
-  loyalDepositVolume: BigInt!
-  loyalWithdrawalVolume: BigInt!
+  date: Int!
+  exchangeRate: Float!
+  "When exchangeRate was last sampled."
+  exchangeRateAt: Int!
+  loyalCollateral: BigInt!
 }
 
 "A Loyal Earn vault: the smart-account address that owns the Kamino position."
 type Vault {
   id: ID!
-  firstSeenAt: Int! @index
-  lastActivityAt: Int!
+  firstSeenAt: Int!
   "Reserve of the last deposit."
   currentReserve: Reserve
-  netPrincipal: BigInt!
+  "What went in and hasn't come out, over all reserves."
+  principal: BigInt!
   "Interest withdrawn, on the same terms as Protocol.earned."
   earned: BigInt!
   rebalances: Int! @index
   rebalanceVolume: BigInt! @index
-  deposits: Int!
-  withdrawals: Int!
   positions: [VaultPosition!]! @derivedFrom(field: "vault")
   actions: [Action!]! @derivedFrom(field: "vault")
 }
@@ -115,9 +79,6 @@ type VaultPosition {
   collateral: BigInt!
   "When this position last went from empty to open."
   openedAt: Int!
-  deposited: BigInt!
-  withdrawn: BigInt!
-  updatedAt: Int!
 }
 
 "One Kamino deposit or withdrawal by an Earn vault."
@@ -127,52 +88,31 @@ type Action {
   kind: ActionKind!
   initiator: Initiator!
   reserve: Reserve!
-  "USDC base units."
-  liquidity: BigInt!
-  collateral: BigInt!
+  amount: BigInt!
+  "The move this is one half of, if it is."
   rebalance: Rebalance
   slot: Int!
   time: Int! @index
   signature: String!
 }
 
-"A withdraw from one reserve and a deposit into another, for one vault, in one transaction."
+"A withdrawal from one reserve and a deposit into another, for one vault, in one transaction."
 type Rebalance {
   id: ID!
   vault: Vault!
   from: Reserve!
   to: Reserve!
-  "USDC base units withdrawn from `from`."
   amount: BigInt! @index
-  "USDC base units deposited into `to`; above `amount` when idle funds ride along."
-  deposited: BigInt!
   slot: Int!
   time: Int! @index
   signature: String!
 }
 
-"Loyal Earn per UTC day."
-type DailyStats {
-  id: ID!
-  "UTC day start, unix seconds."
-  date: Int! @index
-  rebalances: Int!
-  optimizationVolume: BigInt!
-  depositVolume: BigInt!
-  withdrawalVolume: BigInt!
-  "Vaults first seen this day."
-  newVaults: Int!
-  "Protocol totals at the end of the day."
-  vaults: Int!
-  netPrincipal: BigInt!
-  cumulativeOptimizationVolume: BigInt!
-}
-
-"Moves from one market to another in a UTC day."
+"Moves from one reserve to another in a UTC day."
 type RouteDay {
   id: ID!
   "UTC day start, unix seconds."
-  date: Int! @index
+  date: Int!
   from: Reserve!
   to: Reserve!
   rebalances: Int!
@@ -189,28 +129,23 @@ type ActivityHour {
 
 """
 Whose Earn vault it is, from the moment a user lets Loyal's key act for their
-smart account. The wallet is kept as a hash: enough for someone to find their
-own vault, without publishing who owns which.
+smart account. The wallet is kept as a hash: enough to look up a wallet you
+know, but not to list them.
 """
 type VaultOwner {
   "The Earn vault."
   id: ID!
   "SHA-256 of the wallet address, in hex."
   walletHash: String! @index
-  joinedAt: Int!
 }
 
 """
-The withdrawal an Earn vault made earlier in a transaction, keyed
-`<signature>:<vault>`, so the deposit that follows can be paired with it into
-a Rebalance.
+A withdrawal that a deposit later in the same transaction can be paired with
+into a Rebalance, keyed `<signature>:<vault>`. Gone once it is paired.
 """
-type VaultTransaction {
+type UnpairedWithdrawal {
   id: ID!
-  withdrawAction: Action!
-  withdrawReserve: Reserve!
-  withdrawAmount: BigInt!
-  rebalance: Rebalance
+  action: Action!
 }
 
 """
@@ -226,21 +161,11 @@ type AutomatedTransaction {
 type Pool {
   id: ID!
   name: String!
-  "USDC base units the vault is worth."
   value: BigInt!
-  "USDC base units per share unit; its growth is the vault's yield after fees."
+  "Money per share unit. Its growth is the vault's yield after fees."
   sharePrice: Float!
-  "Gains minus losses the manager has reported since the first deposit, in USDC base units."
+  "Gains minus losses the manager has reported since the first deposit."
   earned: BigInt!
-  deposits: Int!
-  depositVolume: BigInt!
-  withdrawals: Int!
-  withdrawalVolume: BigInt!
-  "Accounts that have deposited."
-  depositors: Int!
-  updatedAt: Int!
-  days: [PoolDay!]! @derivedFrom(field: "pool")
-  actions: [PoolAction!]! @derivedFrom(field: "pool")
 }
 
 "A pooled vault at the close of a UTC day."
@@ -248,20 +173,9 @@ type PoolDay {
   id: ID!
   pool: Pool!
   "UTC day start, unix seconds."
-  date: Int! @index
+  date: Int!
   value: BigInt!
   sharePrice: Float!
-  earned: BigInt!
-  depositVolume: BigInt!
-  withdrawalVolume: BigInt!
-}
-
-type PoolDepositor {
-  id: ID!
-  pool: Pool!
-  address: String!
-  deposited: BigInt!
-  withdrawn: BigInt!
 }
 
 "A deposit into or a withdrawal from a pooled vault."
@@ -269,10 +183,8 @@ type PoolAction {
   id: ID!
   pool: Pool!
   kind: ActionKind!
-  user: String!
-  "USDC base units."
   amount: BigInt!
   slot: Int!
-  time: Int! @index
+  time: Int!
   signature: String!
 }

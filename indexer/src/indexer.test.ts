@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { describe, it } from "vitest";
 import { createTestIndexer } from "envio";
-import { LOYAL_DELEGATE, USDC_MINT, decodeBase58 } from "./shared.js";
+import { LOYAL_DELEGATE, decodeBase58 } from "./shared.js";
 
 const SOLANA = 7565164;
 const START_SLOT = 425_000_000;
 
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const MAIN = "7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF";
 const ONRE = "47tfyEG9SsdEnUm9cw5kY9BXngQGqu3LBoop9j5uTAv8";
 const MAIN_USDC = "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59";
@@ -144,8 +145,10 @@ describe("Loyal Earn", () => {
       rebalances: await indexer.Rebalance.getAll(),
       initiators: (await indexer.Action.getAll()).map((action) => `${action.signature} ${action.kind} ${action.initiator}`),
       reserves: (await indexer.Reserve.getAll())
-        .map(({ name, loyalPrincipal, loyalCollateral, loyalVaults }) => ({ name, loyalPrincipal, loyalCollateral, loyalVaults }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
+        .map(({ market, loyalPrincipal, loyalCollateral }) => ({ market, loyalPrincipal, loyalCollateral }))
+        .sort((a, b) => a.market.localeCompare(b.market)),
+      closes: (await indexer.ReserveDay.getAll()).map(({ id, loyalCollateral }) => ({ id, loyalCollateral })),
+      vaults: await indexer.Vault.getAll(),
       routes: await indexer.RouteDay.getAll(),
       hours: await indexer.ActivityHour.getAll(),
     }).toEqual({
@@ -156,16 +159,7 @@ describe("Loyal Earn", () => {
         earningVaults: 1,
         earned: 50_000n,
         rebalances: 1,
-        optimizationVolume: 1_000_050_000n,
-        deposits: 2,
-        depositVolume: 2_000_050_000n,
-        withdrawals: 2,
-        // The 0.05 USDC of interest on the Main withdrawal isn't principal.
-        withdrawalVolume: 1_400_000_000n,
-        netPrincipal: 600_050_000n,
-        firstActivityAt: T0 + 60,
-        lastActivityAt: T0 + 2 * 86_400,
-        lastSlot: START_SLOT + 4,
+        rebalanceVolume: 1_000_050_000n,
       },
       rebalances: [
         {
@@ -174,7 +168,6 @@ describe("Loyal Earn", () => {
           from_id: MAIN_USDC,
           to_id: ONRE_USDC,
           amount: 1_000_050_000n,
-          deposited: 1_000_050_000n,
           slot: START_SLOT + 3,
           time: T0 + 86_400,
           signature: S3,
@@ -187,8 +180,26 @@ describe("Loyal Earn", () => {
         `${S4} Withdraw User`,
       ],
       reserves: [
-        { name: "Main USDC", loyalPrincipal: 0n, loyalCollateral: 0n, loyalVaults: 0 },
-        { name: "OnRe USDC", loyalPrincipal: 600_050_000n, loyalCollateral: 557_795_000n, loyalVaults: 1 },
+        { market: "Main", loyalPrincipal: 0n, loyalCollateral: 0n },
+        { market: "OnRe", loyalPrincipal: 600_050_000n, loyalCollateral: 557_795_000n },
+      ],
+      closes: [
+        { id: `${ONRE_USDC}:${DAY_2 - 86_400}`, loyalCollateral: 0n },
+        { id: `${MAIN_USDC}:${DAY_2 - 86_400}`, loyalCollateral: 800_000_000n },
+        { id: `${MAIN_USDC}:${DAY_2}`, loyalCollateral: 0n },
+        { id: `${ONRE_USDC}:${DAY_2}`, loyalCollateral: 929_659_000n },
+        { id: `${ONRE_USDC}:${DAY_2 + 86_400}`, loyalCollateral: 557_795_000n },
+      ],
+      vaults: [
+        {
+          id: VAULT,
+          firstSeenAt: T0 + 60,
+          currentReserve_id: ONRE_USDC,
+          principal: 600_050_000n,
+          earned: 50_000n,
+          rebalances: 1,
+          rebalanceVolume: 1_000_050_000n,
+        },
       ],
       routes: [
         {
@@ -240,7 +251,7 @@ describe("Loyal Earn", () => {
       },
     });
     t.expect({ owners: await indexer.VaultOwner.getAll(), positions: await indexer.VaultPosition.getAll() }).toEqual({
-      owners: [{ id: vault, walletHash: createHash("sha256").update(wallet).digest("hex"), joinedAt: T0 + 1 }],
+      owners: [{ id: vault, walletHash: createHash("sha256").update(wallet).digest("hex") }],
       positions: [
         {
           id: `${vault}:${MAIN_USDC}`,
@@ -249,11 +260,131 @@ describe("Loyal Earn", () => {
           principal: 250_000_000n,
           collateral: 200_000_000n,
           openedAt: T0 + 3,
-          deposited: 250_000_000n,
-          withdrawn: 0n,
-          updatedAt: T0 + 3,
         },
       ],
+    });
+  });
+
+  it("counts one move per withdrawal, and only between two reserves", async (t) => {
+    const indexer = createTestIndexer();
+    const time = T0 + 60;
+    const move = {
+      program: "KaminoLend" as const,
+      slot: START_SLOT + 2,
+      block: { time },
+      transaction: tx(signature(51), [token(MAIN_LIQUIDITY, 50_000_000n, 0n), token(MAIN_COLLATERAL, 0n, 8_000_000n)]),
+    };
+    const deposit = (step: number, reserve: ReturnType<typeof accounts>, liquidityAmount: bigint) => ({
+      ...move,
+      instruction: "depositReserveLiquidityAndObligationCollateralV2" as const,
+      path: [step],
+      args: { liquidityAmount },
+      accounts: reserve,
+    });
+    const main = accounts(VAULT, MAIN, MAIN_USDC, MAIN_LIQUIDITY, MAIN_COLLATERAL);
+    const onre = accounts(VAULT, ONRE, ONRE_USDC, ONRE_LIQUIDITY, ONRE_COLLATERAL);
+    await indexer.process({
+      chains: {
+        [SOLANA]: {
+          startBlock: START_SLOT,
+          simulate: [
+            { ...deposit(1, main, 100_000_000n), slot: START_SLOT + 1, block: { time: T0 }, transaction: tx(signature(50), [token(MAIN_COLLATERAL, 0n, 80_000_000n)]) },
+            signedByLoyal(START_SLOT + 2, time, signature(51)),
+            {
+              ...move,
+              instruction: "withdrawObligationCollateralAndRedeemReserveCollateralV2",
+              path: [0, 1],
+              args: { collateralAmount: 40_000_000n },
+              accounts: main,
+            },
+            // 10 back into the same reserve, then 25 and 15 into the other one.
+            deposit(2, main, 10_000_000n),
+            deposit(3, onre, 25_000_000n),
+            deposit(4, onre, 15_000_000n),
+          ],
+        },
+      },
+    });
+    const id = `${signature(51)}:${VAULT}`;
+    t.expect({
+      moves: (await indexer.Rebalance.getAll()).map(({ id, from_id, to_id, amount }) => ({ id, from_id, to_id, amount })),
+      counted: (await indexer.Vault.getAll()).map(({ rebalances, rebalanceVolume }) => ({ rebalances, rebalanceVolume })),
+      halves: (await indexer.Action.getAll()).map(({ kind, amount, rebalance_id }) => [kind, amount, rebalance_id]),
+      // Moves this small don't sample the rate, so its time stays the first deposit's.
+      sampledAt: (await indexer.ReserveDay.getOrThrow(`${MAIN_USDC}:${DAY_2 - 86_400}`)).exchangeRateAt,
+    }).toEqual({
+      moves: [{ id, from_id: MAIN_USDC, to_id: ONRE_USDC, amount: 50_000_000n }],
+      counted: [{ rebalances: 1, rebalanceVolume: 50_000_000n }],
+      halves: [
+        ["Withdraw", 50_000_000n, id],
+        ["Deposit", 10_000_000n, undefined],
+        ["Deposit", 25_000_000n, id],
+        ["Deposit", 15_000_000n, undefined],
+      ],
+      sampledAt: T0,
+    });
+  });
+
+  it("prices a withdrawal when the reserve's accounts don't say it plainly, and tells interest from other money", async (t) => {
+    const indexer = createTestIndexer();
+    const U64_MAX = 2n ** 64n - 1n;
+    const WEEK = 7 * 86_400;
+    const deposit = (n: number, time: number, liquidity: bigint, collateral: bigint) => ({
+      program: "KaminoLend" as const,
+      instruction: "depositReserveLiquidityAndObligationCollateralV2" as const,
+      slot: START_SLOT + n,
+      path: [1],
+      block: { time },
+      args: { liquidityAmount: liquidity },
+      accounts: accounts(VAULT, MAIN, MAIN_USDC, MAIN_LIQUIDITY, MAIN_COLLATERAL),
+      transaction: tx(signature(40 + n), [token(MAIN_COLLATERAL, 0n, collateral)]),
+    });
+    const withdraw = (n: number, time: number, collateral: bigint, activities: ReturnType<typeof token>[]) => ({
+      program: "KaminoLend" as const,
+      instruction: "withdrawObligationCollateralAndRedeemReserveCollateralV2" as const,
+      slot: START_SLOT + n,
+      block: { time },
+      args: { collateralAmount: collateral },
+      accounts: accounts(VAULT, MAIN, MAIN_USDC, MAIN_LIQUIDITY, MAIN_COLLATERAL),
+      transaction: tx(signature(40 + n), activities),
+    });
+    await indexer.process({
+      chains: {
+        [SOLANA]: {
+          startBlock: START_SLOT,
+          simulate: [
+            signedByLoyal(START_SLOT + 1, T0, signature(41)),
+            deposit(1, T0, 1_000_000_000n, 800_000_000n),
+            // "Everything", a week later: the collateral account says how much. 2 USDC of interest.
+            withdraw(2, T0 + WEEK, U64_MAX, [
+              token(MAIN_COLLATERAL, 800_000_000n, 0n),
+              token(MAIN_LIQUIDITY, 1_002_000_000n, 0n),
+            ]),
+            deposit(3, T0 + WEEK, 1_000_000_000n, 800_000_000n),
+            // Someone's deposit in the same transaction hid 40% of the payout: priced at 1.25 instead.
+            withdraw(4, T0 + WEEK + 60, 400_000_000n, [token(MAIN_LIQUIDITY, 1_000_000_000n, 700_000_000n)]),
+            // Three times what went in, a minute later, is not interest.
+            withdraw(5, T0 + WEEK + 120, 1_200_000_000n, [token(MAIN_LIQUIDITY, 1_500_000_000n, 0n)]),
+          ],
+        },
+      },
+    });
+    t.expect({
+      withdrawals: (await indexer.Action.getAll()).filter((action) => action.kind === "Withdraw").map((action) => action.amount),
+      positions: (await indexer.VaultPosition.getAll()).map(({ principal, collateral, openedAt }) => ({ principal, collateral, openedAt })),
+      protocol: await indexer.Protocol.get("loyal"),
+    }).toEqual({
+      withdrawals: [1_002_000_000n, 500_000_000n, 1_500_000_000n],
+      positions: [{ principal: 0n, collateral: 0n, openedAt: T0 + WEEK }],
+      protocol: {
+        id: "loyal",
+        vaults: 1,
+        activeVaults: 0,
+        earningVaults: 1,
+        earned: 2_000_000n,
+        rebalances: 0,
+        rebalanceVolume: 0n,
+      },
     });
   });
 
@@ -312,20 +443,15 @@ describe("Loyal Earn", () => {
         },
       },
     });
-    t.expect(await indexer.Pool.getAll()).toEqual([
-      {
-        id: EARN_MAX,
-        name: "Earn MAX",
-        value: 1_000_000_000n,
-        sharePrice: 1.01,
-        earned: 10_000_000n,
-        deposits: 1,
-        depositVolume: 1_000_000_000n,
-        withdrawals: 1,
-        withdrawalVolume: 10_000_000n,
-        depositors: 1,
-        updatedAt: T0 + 3,
-      },
-    ]);
+    t.expect({
+      pools: await indexer.Pool.getAll(),
+      actions: (await indexer.PoolAction.getAll()).map(({ kind, amount }) => ({ kind, amount })),
+    }).toEqual({
+      pools: [{ id: EARN_MAX, name: "Earn MAX", value: 1_000_000_000n, sharePrice: 1.01, earned: 10_000_000n }],
+      actions: [
+        { kind: "Deposit", amount: 1_000_000_000n },
+        { kind: "Withdraw", amount: 10_000_000n },
+      ],
+    });
   });
 });
