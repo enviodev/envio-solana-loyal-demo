@@ -6,7 +6,7 @@ import { GRAPHQL_URL, HISTORY_QUERY, VAULTS_QUERY, gql } from "../src/api.ts";
 const url = process.env.GRAPHQL_URL ?? GRAPHQL_URL;
 const [history, vaults] = await Promise.all([
   gql<object>(HISTORY_QUERY, {}, url),
-  gql<object>(VAULTS_QUERY, { like: "%", limit: 50, offset: 0 }, url),
+  gql<object>(VAULTS_QUERY, { like: "%", limit: 50 }, url),
 ]);
 const text = JSON.stringify({ takenAt: Math.floor(Date.now() / 1000), history, vaults });
 writeFileSync(new URL("../public/snapshot.json", import.meta.url), text);

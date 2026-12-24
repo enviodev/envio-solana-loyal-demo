@@ -19,7 +19,7 @@ const SNIPPETS: Record<string, string> = {
 indexer.<em>onInstruction</em>({
   program: "KaminoLend",
   instruction: "depositReserveLiquidity…V2",
-  <em>where</em>: { accounts: { reserve: USDC_RESERVES } },
+  <em>where</em>: { accounts: { reserve: RESERVES } },
   <em>fields</em>: {
     transaction: ["signature"],
     accountActivity: ["token.preAmount", …],
@@ -34,8 +34,8 @@ indexer.<em>onInstruction</em>({
     limit: 10
   ) {
     amount
-    from { name }
-    to { name }
+    from { market }
+    to { market }
     vault_id
     signature
   }
