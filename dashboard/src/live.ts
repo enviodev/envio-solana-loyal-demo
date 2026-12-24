@@ -1,4 +1,4 @@
-import { HISTORY_QUERY, PULSE_QUERY, VAULTS_QUERY, gql, type HistoryData, type PulseData, type VaultRow } from "./api.ts";
+import { PULSE_QUERY, VAULTS_QUERY, fetchHistory, gql, type HistoryData, type PulseData, type VaultRow } from "./api.ts";
 import { readChain, readHistory, readPulse, type History, type Pulse } from "./data.ts";
 import { statusOf, type Connection } from "./status.ts";
 
@@ -33,14 +33,14 @@ let historyAt = 0;
 async function poll() {
   const known = connection.chain;
   const full = !known || (known.ready && (!isLive() || Date.now() - historyAt > HISTORY_MS));
-  const data = await gql<PulseData | HistoryData>(full ? HISTORY_QUERY : PULSE_QUERY);
+  const history = full ? await fetchHistory() : undefined, data = history ?? (await gql<PulseData>(PULSE_QUERY));
   const chain = readChain(data), now = Date.now() / 1000;
   if (known && chain.block > known.block) connection.movedAt = now;
   Object.assign(connection, { chain, answeredAt: now, failing: false });
   // Half a history would show wrong totals, so the snapshot stays until all of it is in.
   if (!chain.ready) return;
-  if ("ReserveDay" in data) {
-    show(readHistory(data), "api");
+  if (history) {
+    show(readHistory(history), "api");
     connection.snapshotAt = undefined;
     historyAt = Date.now();
   } else if (isLive()) live.pulse = readPulse(data);

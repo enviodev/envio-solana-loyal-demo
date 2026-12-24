@@ -59,17 +59,41 @@ const PULSE = /* GraphQL */ `
   poolFlows: PoolAction(where: { amount: { _gte: "1000000" } }, order_by: { time: desc }, limit: 5) { id pool_id kind amount time slot signature }
 `;
 export const PULSE_QUERY = `query Pulse { ${PULSE} }`;
-export const HISTORY_QUERY = /* GraphQL */ `
+/** Envio Cloud answers with 1,000 rows at most, and these tables grow every day. */
+const PAGE = 1_000;
+const DAILY = {
+  ReserveDay: "reserve_id date exchangeRate exchangeRateAt loyalCollateral",
+  PoolDay: "pool_id date sharePrice",
+  RouteDay: "date from_id to_id rebalances volume",
+};
+const dailyPage = (table: keyof typeof DAILY, offset = 0) =>
+  `${table}(order_by: [{ date: asc }, { id: asc }], limit: ${PAGE}, offset: ${offset}) { ${DAILY[table]} }`;
+
+const HISTORY = /* GraphQL */ `
   query History {
     ${PULSE}
-    ReserveDay(order_by: { date: asc }) { reserve_id date exchangeRate exchangeRateAt loyalCollateral }
-    PoolDay(order_by: { date: asc }) { pool_id date sharePrice }
-    RouteDay(order_by: { date: asc }) { date from_id to_id rebalances volume }
+    ${dailyPage("ReserveDay")}
+    ${dailyPage("PoolDay")}
+    ${dailyPage("RouteDay")}
     ActivityHour { weekday hour rebalances }
     biggest: Rebalance(order_by: { amount: desc }, limit: 5) { ${MOVE} }
     busiest: Vault(order_by: { rebalances: desc }, limit: 5) { id rebalances }
   }
 `;
+
+/** Everything behind the charts, however many pages it takes. */
+export async function fetchHistory(url = GRAPHQL_URL): Promise<HistoryData> {
+  const data = await gql<HistoryData>(HISTORY, {}, url);
+  await Promise.all((Object.keys(DAILY) as (keyof typeof DAILY)[]).map(async (table) => {
+    const rows: unknown[] = data[table];
+    for (let last = rows.length; last === PAGE;) {
+      const page = (await gql<Record<string, unknown[]>>(`query More { ${dailyPage(table, rows.length)} }`, {}, url))[table]!;
+      rows.push(...page);
+      last = page.length;
+    }
+  }));
+  return data;
+}
 
 const VAULT = "id firstSeenAt earned rebalances rebalanceVolume currentReserve { market } positions { reserve_id principal collateral }";
 export const VAULTS_QUERY = /* GraphQL */ `
